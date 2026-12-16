@@ -1,175 +1,382 @@
-# WhatsApp Sales Agent with Human Approval
+# MIRAS WhatsApp Sales Agent
 
-An AI agent that answers store customers on WhatsApp. It understands the order (Jordanian Arabic), checks real stock, makes a draft PDF invoice, and then **waits for the store owner to approve**. Nothing is saved and no stock is removed before the owner approves.
+A WhatsApp-based sales assistant for a clothing boutique. The agent understands customer messages in Jordanian Arabic, collects missing order details, checks product availability and prices, prepares a draft PDF invoice, and sends the order to the store owner for an explicit decision.
 
-## The Problem
-A clothing store gets orders on WhatsApp. Replying by hand is slow. Customers ask the same questions again and again (colors, sizes, delivery). Stock and invoices also get mistakes when they are copied by hand.
+**The owner remains in control:** the agent does not confirm an order or deduct stock before the owner approves it through the WhatsApp approval button.
 
-## The Solution
-The agent talks to the customer until the order is complete. Then it does real actions:
-- It checks the stock in Google Sheets.
-- It creates a draft invoice (PDF).
-- It sends the summary to the owner with **Approve** and **Reject** buttons.
-- After approval only, it removes the stock, saves the order, and sends the final invoice to the customer.
+> **Project status:** This repository contains an integrated prototype. Gemini understanding, Google Sheets inventory operations, PDF invoice generation, and the WhatsApp approval flow are implemented in code. Live WhatsApp operation requires Meta credentials and webhook configuration. Review the limitations and test instructions below before using a live or production data source.
 
-## Full Flow
-1. The customer sends a WhatsApp message, for example: "I want a embroidered abaya, burgundy, size M".
-2. WhatsApp sends the message to our server through a webhook. Duplicate messages are ignored.
-3. **Understanding:** the text goes to the Gemini model together with the product catalog and the stock colors. The model returns JSON with the intent (order, stock question, delivery, price, complaint...), the product, color, size, quantity and missing details.
-4. **Missing details:** if the name, city, address or payment is missing, the agent asks one question at a time. It remembers what the customer already said.
-5. **Stock check:** when the order is complete, the agent reads the quantity from Google Sheets. If the color is not available, it shows other colors that are in stock for the same size.
-6. **Price and invoice:** the agent gets prices from the sheet, adds the delivery fee, and creates a draft PDF invoice in Arabic.
-7. **Human approval point:** the owner gets the draft and the order summary with **Approve** and **Reject** buttons.
-8. **Decision:** only a button press for that order number and version counts. The first press is used. Any second press is refused.
-9. **After approval only:** the agent checks the quantity again, removes the stock once, writes the order and the stock movement to the sheet, and creates the final invoice.
-10. **Confirmation:** the customer receives the final invoice on WhatsApp.
+## Demo Video
 
-### Other Messages
-- **Discount, complaint, exchange:** sent to the owner. The agent does not decide these.
-- **Delivery question:** the agent answers with the fee from the Settings sheet.
-- **Price question:** sent to the owner.
-- **Off-topic message** (weather, news): the agent politely says what it can help with.
-- **Non-text message** (photo, voice): the agent asks the customer to write the order as text.
+▶️ **Watch the demo (includes the owner approval step):** https://youtu.be/YOUR_VIDEO_ID
+---
 
-## Human Approval Point
-- Only the owner's phone number (set in `.env`) can make a decision.
-- The buttons are tied to the order number and version. If the order changes after the draft is sent, the old buttons stop working.
-- Reject means nothing is done. The decision is logged.
+## 1. The Problem
 
-## Tools and What They Do
-| Tool | Role in the project |
+A small clothing business receives customer requests through WhatsApp. Handling every question and order manually takes time and can lead to missed details, stock mistakes, and inconsistent invoices.
+
+## 2. The Solution
+
+MIRAS supports the order workflow while keeping the final decision with the store owner:
+
+1. Understand the customer's message and identify the intent.
+2. Ask for missing order details one question at a time.
+3. Check the requested product, colour, size, quantity, and price against inventory.
+4. Offer available alternatives from the inventory records when the requested variant is unavailable.
+5. Calculate the order total and generate a draft PDF invoice.
+6. Send the draft and order summary to the owner with **Approve** and **Reject** buttons.
+7. After approval, check stock again, deduct it, record the final invoice, and send the customer a confirmation.
+
+A pending order and draft invoice are recorded for review before approval. However, the order is not marked as approved, the customer is not sent a final confirmation, and stock is not deducted until the owner approves it.
+
+---
+
+## 3. End-to-End Workflow
+
+```text
+Customer sends a WhatsApp message
+              |
+              v
+       app.py - Webhook
+              |
+       Validate signature
+       Ignore duplicate message IDs
+              |
+              v
+      bot.py + agent.py
+              |
+       extract.py + Gemini
+       Understand intent and details
+              |
+       +------+----------------------+
+       |                             |
+       v                             v
+ Missing details / question     Complete order
+       |                             |
+ Ask customer or answer              v
+                              stock.py - Check stock
+                                     |
+                         +-----------+-----------+
+                         |                       |
+                         v                       v
+                    Unavailable               Available
+                         |                       |
+                Offer stock-based               v
+                  alternatives             invoice.py
+                                                |
+                                         Draft PDF invoice
+                                                |
+                                                v
+                                      Save pending order
+                                      Send draft to owner
+                                      Send approval buttons
+                                                |
+                                                v
+                                        Owner decision
+                                         /          \
+                                     Reject        Approve
+                                       |              |
+                                       v              v
+                                Record rejection   Re-check stock
+                                No stock deduction  Deduct stock
+                                                   Record final invoice
+                                                   Send customer invoice
+```
+
+### Approval rules
+
+- Only the owner phone number configured in `.env` can make an approval decision.
+- A normal text message such as “Approved” is not an approval. The owner must press the interactive button.
+- Each button is associated with an action, order ID, and order version.
+- The first valid decision is accepted. Repeated clicks are rejected.
+- A rejected order is recorded as rejected; no stock deduction or final customer invoice is performed.
+- Approval and execution events are recorded in SQLite and/or Google Sheets.
+
+---
+
+## 4. Main Components
+
+| File | Responsibility |
 |---|---|
-| **Gemini API** (Google AI Studio) | Understands the customer's message, extracts the order details, and detects the intent. Model: `gemini-3.5-flash-lite`, with a backup model. |
-| **Google Sheets API** (gspread + service account) | Reads stock, prices and delivery fee. Writes orders, stock movements and the approval log. |
-| **WhatsApp Cloud API** (Meta) | Receives customer messages by webhook. Sends replies, drafts, invoices and buttons. |
-| **ReportLab + arabic-reshaper + python-bidi** | Creates the Arabic PDF invoice with correct letters and text direction. |
-| **SQLite** | Stores pending orders, the approval log, and the list of messages already processed. |
-| **Google Sheets file (`Database_FINAL.xlsx`)** | Main data: catalog, stock, settings, orders, invoices, stock movements. |
-| **ngrok or Cloudflare Tunnel** | Gives a public link so WhatsApp can reach the local server during development and demo. |
+| `app.py` | FastAPI webhook endpoints. Verifies Meta's webhook subscription, optionally validates request signatures, ignores duplicate message IDs, and routes incoming messages. |
+| `bot.py` | Main application coordinator. Connects the conversation agent, stock operations, invoice generation, approval flow, and WhatsApp messaging. Run the server with `uvicorn bot:app --port 8000`. |
+| `agent.py` | Conversation logic. Maintains each customer's in-memory conversation state, asks for missing details, merges short answers, and decides whether to reply, ask a question, escalate, or continue to stock checking. |
+| `extract.py` | Uses Gemini to understand Jordanian Arabic messages and return structured JSON. Loads the product catalogue and allowed colours from `Database_FINAL.xlsx`, then validates and normalizes extracted fields. |
+| `stock.py` | Google Sheets integration. Reads inventory, prices, alternatives, and delivery fees; records pending orders; and records stock movements and deductions after approval. |
+| `approval.py` | Sends draft invoices and approval buttons to the owner, validates owner decisions, rejects stale or repeated decisions, and calls the registered approval/rejection handlers. |
+| `invoice.py` | Validates order data, calculates totals, and generates Arabic draft and final PDF invoices. |
+| `whatsapp.py` | WhatsApp Cloud API client for text messages, PDF documents, and interactive buttons. Supports a local mock mode when the required WhatsApp credentials are absent. |
+| `store.py` | SQLite persistence for pending order versions, approval events, and processed WhatsApp message IDs. |
+| `config.py` | Loads environment variables and centralizes WhatsApp, owner, API, and database configuration. |
+| `run_tests.py` | Runs a subset of the message-understanding test set through Gemini and compares selected extracted fields with expected values. |
+| `test_flow.py` | Runs an end-to-end test with WhatsApp mocked, while using the configured Gemini API and Google Sheet. It creates a test order and can deduct real stock from the connected sheet. |
+| `Database_FINAL.xlsx` | Project workbook containing the product catalogue, inventory, settings, order-related sheets, and 100 synthetic test messages. |
+| `DATA_SOURCE.md` | Describes the dataset and its synthetic-data status. |
+| `.env.example` | Template for environment variables. Copy it to `.env` and add your own credentials. |
 
-### Development Tools
-Python, pip and venv, FastAPI and Uvicorn (server), python-dotenv, requests, openpyxl (reads the catalog file), VS Code, Git and GitHub, Meta for Developers (WhatsApp app setup), Google Cloud Console (service account), Google AI Studio (Gemini key), and Claude (coding assistant).
+---
 
-## Project Files
-| File | What it does |
+## 5. Technology Stack
+
+| Technology | Purpose |
 |---|---|
-| `app.py` | FastAPI server. Receives the WhatsApp webhook, checks the signature, and ignores duplicate messages. |
-| `whatsapp.py` | Simple client for WhatsApp Cloud API: text, PDF and buttons. Runs in test mode if no token is set. |
-| `bot.py` | Main coordinator. Connects understanding, stock, invoice and approval. This is the start point: `uvicorn bot:app`. |
-| `agent.py` | Conversation decisions: missing questions, sending to the owner, and remembering the current order for each customer. |
-| `extract.py` | Loads the catalog from the Excel file, sends messages to Gemini, matches products, and fills missing fields. |
-| `stock.py` | Google Sheets: reads stock and prices, saves pending orders, removes stock after approval, writes logs. |
-| `approval.py` | Approval flow: sends the summary and buttons, checks the owner's decision. |
-| `invoice.py` | Creates the draft and final invoice PDF. |
-| `store.py` | SQLite: pending orders, approval log, duplicate message check. |
-| `config.py` | Reads settings from the `.env` file. |
-| `run_tests.py` | Runs sample test messages with Gemini and compares the result with the expected answer. |
-| `test_flow.py` | Full test from customer message to owner approval, using real Gemini and real Google Sheets. |
-| `Database_FINAL.xlsx` | Catalog, stock, settings and test messages. Upload it to Google Sheets. |
-| `DATA_SOURCE.md` | Data source statement. |
+| Python | Application logic and orchestration |
+| FastAPI + Uvicorn | Webhook server |
+| Gemini API (`google-genai`) | Message understanding and structured extraction |
+| Google Sheets API (`gspread`) | Live inventory, order, invoice, and stock-movement records |
+| WhatsApp Cloud API | Customer messaging and owner approval buttons |
+| SQLite | Local order state, approval log, and duplicate-message protection |
+| ReportLab | PDF invoice generation |
+| `arabic-reshaper` + `python-bidi` | Arabic shaping and right-to-left text display |
+| OpenPyXL | Reading the local Excel catalogue and test workbook |
+| ngrok or Cloudflare Tunnel | Public HTTPS endpoint for local webhook development |
 
-## Requirements
-- Python 3.12 or newer
-- A Gemini API key
-- A Google service account file (`credentials.json`) and a Google Sheet shared with it (Editor access)
-- A WhatsApp Cloud API app from Meta (only for live WhatsApp)
-- Arabic font `Amiri-Regular.ttf` inside a `fonts/` folder (free from Google Fonts)
-- ngrok or Cloudflare Tunnel (only for live WhatsApp)
+### Gemini models
 
-## Setup Step by Step
+The code uses these defaults unless overridden in `.env`:
 
-### 1. Install
+- Main model: `gemini-3.5-flash-lite`
+- Fallback model: `gemini-2.5-flash`
+
+The extraction function retries failed requests and uses the fallback model on the final attempt. Model availability and pricing should be checked with Google before deployment.
+
+---
+
+## 6. Data
+
+The project workbook contains synthetic data prepared by the team:
+
+- **40 products:** 10 dresses, 10 abayas, 10 tracksuits, and 10 sets.
+- **360 inventory variants:** product, colour, and size combinations.
+- **100 synthetic Jordanian Arabic test messages** with expected extraction and workflow outcomes.
+- Supporting sheets for settings, orders, order items, approvals, stock movements, invoices, test results, checks, and dashboard views.
+
+The local `Database_FINAL.xlsx` file serves two purposes:
+
+1. `extract.py` reads the product catalogue and allowed colours from the local workbook when the module is loaded.
+2. `stock.py` reads and writes live inventory and operational records through the Google Sheets API.
+
+Therefore, keep the local workbook and the Google Sheets copy consistent. Changes to the local product catalogue require restarting the server so that `extract.py` reloads it.
+
+All dataset names, customer phone numbers, addresses, products, inventory quantities, and test messages are synthetic. `DATA_SOURCE.md` notes that the owner phone number used for the demonstration is a real team member's number, used with consent and kept in `.env`.
+
+---
+
+## 7. Requirements
+
+- Python 3.12 or newer.
+- A Gemini API key from Google AI Studio.
+- A Google Cloud service account with access to the Google Sheet.
+- A Google Sheet created from `Database_FINAL.xlsx`.
+- Meta WhatsApp Cloud API credentials for live WhatsApp messaging.
+- An Arabic-compatible font for PDF invoices. The invoice generator checks several system font locations and prefers `fonts/Amiri-Regular.ttf` when provided.
+
+Install dependencies:
+
 ```bash
-python -m venv venv
-source venv/bin/activate        # on Windows: venv\Scripts\activate
+python -m venv .venv
+
+# Linux / macOS
+source .venv/bin/activate
+
+# Windows PowerShell
+# .venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 2. Settings
-Copy `.env.example` to `.env` and fill in the values:
-- `GEMINI_API_KEY`: your Gemini key.
-- `GOOGLE_SHEET_ID`: the part between `/d/` and `/edit` in the sheet link.
-- `OWNER_PHONE`: the owner's phone number with country code and without `+` (example: `962790000000`).
-- `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`: from your Meta app settings. **If the token is empty, the agent runs in test mode**: messages are printed in the terminal and not sent.
-- `WHATSAPP_VERIFY_TOKEN`: any text you choose. Enter the same text in Meta when you set up the webhook.
-- `GEMINI_MODEL` and `GEMINI_FALLBACK_MODEL` (optional): main and backup model names.
+---
 
-Never upload `.env` to GitHub.
+## 8. Configuration
 
-### 3. Google Sheet and Service Account
-1. Upload `Database_FINAL.xlsx` to Google Drive and open it as a Google Sheet. Copy its ID from the link.
-2. In Google Cloud Console, create a service account, download its key as JSON, rename it `credentials.json`, and put it in the project folder.
-3. Share the sheet with the service account email, with **Editor** access.
-4. Read-only check: `python stock.py`.
+Create your local environment file:
 
-### 4. Font
-Put `Amiri-Regular.ttf` inside a `fonts/` folder in the project. Without it, the invoice file will not start.
-
-### 5. Start the Server
 ```bash
-uvicorn bot:app --port 8000
+cp .env.example .env
 ```
 
-### 6. Connect WhatsApp (live mode)
-1. Start a public tunnel to port 8000, for example `ngrok http 8000`.
-2. In the Meta app webhook settings, enter `https://YOUR-URL/webhook` and the same `WHATSAPP_VERIFY_TOKEN`. Then verify.
-3. Subscribe to the `messages` field.
-4. Send a message from a test customer number. The owner will receive the draft and the approve/reject buttons.
+On Windows, copy `.env.example` to `.env` using File Explorer or PowerShell.
 
-### 7. Full Test Without WhatsApp
+Set the following values in `.env`:
+
+| Variable | Description |
+|---|---|
+| `GEMINI_API_KEY` | API key used by the Gemini client. |
+| `GEMINI_MODEL` | Optional main Gemini model override. |
+| `GEMINI_FALLBACK_MODEL` | Optional fallback model override. |
+| `GOOGLE_SHEET_ID` | ID of the Google Sheet, found between `/d/` and `/edit` in its URL. |
+| `OWNER_PHONE` | Owner's WhatsApp number in international format, digits only and without `+` (for example, `9627XXXXXXXX`). |
+| `WHATSAPP_TOKEN` | Meta WhatsApp Cloud API access token. |
+| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business phone number ID from Meta. |
+| `WHATSAPP_VERIFY_TOKEN` | A verification string that must match the value entered in Meta's webhook settings. |
+| `WHATSAPP_APP_SECRET` | Meta app secret used to validate webhook request signatures. |
+| `GRAPH_API_VERSION` | Graph API version. Defaults to `v21.0` in `config.py`. |
+| `AGENT_DB` | Optional SQLite database path. Defaults to `agent.db` in the project directory. |
+
+**Mock mode:** `config.py` enables mock WhatsApp mode if either `WHATSAPP_TOKEN` or `WHATSAPP_PHONE_NUMBER_ID` is missing. In this mode, outgoing WhatsApp payloads are printed and stored in an in-memory outbox; no messages are sent to Meta.
+
+**Security:** Never commit `.env`, `credentials.json`, access tokens, or service-account keys. The repository's `.gitignore` excludes `.env`, credential JSON files, and local database files. For live use, configure a strong, private `WHATSAPP_VERIFY_TOKEN` and set `WHATSAPP_APP_SECRET`; the current webhook signature check is skipped when the app secret is empty.
+
+---
+
+## 9. Google Sheets Setup
+
+1. Upload `Database_FINAL.xlsx` to Google Drive.
+2. Open it as a Google Sheet.
+3. Copy the spreadsheet ID from its URL and set `GOOGLE_SHEET_ID` in `.env`.
+4. In Google Cloud Console, enable the Google Sheets API and create a service account.
+5. Create and download a JSON key for the service account.
+6. Save the key in the project root as `credentials.json`.
+7. Share the Google Sheet with the service account email and grant it **Editor** access.
+8. Keep the original `Database_FINAL.xlsx` in the project root because `extract.py` reads the local catalogue from it.
+
+Optional read-only connection check:
+
 ```bash
-python test_flow.py
+python stock.py
 ```
-This simulates a customer order, then presses "Approve" for the owner. It uses real Gemini and the real sheet, so **run it on a test copy of the sheet**. It writes an order and removes one item from stock.
 
-### 8. Understanding Test
+This reads the delivery fee, checks sample variants, and prints alternatives. It does not intentionally write stock changes.
+
+---
+
+## 10. Run the Application
+
+Start the FastAPI application:
+
+```bash
+uvicorn bot:app --host 127.0.0.1 --port 8000
+```
+
+The webhook endpoints are:
+
+- `GET /webhook` — Meta webhook subscription verification.
+- `POST /webhook` — incoming WhatsApp webhook events.
+
+For local development, the server can run with WhatsApp in mock mode. Gemini and Google Sheets still require their own credentials for the complete order flow.
+
+### Connect live WhatsApp
+
+1. Configure the Meta WhatsApp Cloud API app and obtain the access token and phone number ID.
+2. Set `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, and `WHATSAPP_APP_SECRET` in `.env`.
+3. Start the server.
+4. Expose port `8000` through an HTTPS tunnel, for example:
+
+   ```bash
+   ngrok http 8000
+   ```
+
+5. In Meta's webhook configuration, set the callback URL to:
+
+   ```text
+   https://YOUR-PUBLIC-URL/webhook
+   ```
+
+6. Enter the same `WHATSAPP_VERIFY_TOKEN` and complete verification.
+7. Subscribe the webhook to the `messages` field.
+8. Send a test message from an authorized test customer number.
+
+For production, use a stable HTTPS deployment, secure secrets, and Meta's current messaging-window and template requirements.
+
+---
+
+## 11. Testing
+
+### A. Test message understanding
+
 ```bash
 python run_tests.py
 ```
-Runs 15 messages from the `Messages_TestSet` sheet and compares the result with the expected answers. Results can change a little between runs because of model load.
 
-## Ready Demo Case
-| Step | Customer sends | Expected result |
-|---|---|---|
-| 1 | `بدي عباية مطرزة عنابي مقاس M` (I want an embroidered abaya, burgundy, size M) | The agent asks for the name |
-| 2 | `اسمي رنا، من إربد، حي الحصن، الدفع كاش` (My name is Rana, from Irbid, Al-Hisn district, pay cash) | The owner gets the draft and the approve/reject buttons |
-| 3 | (Owner presses **Approve**) | The customer gets the final invoice, and one item is removed from stock in the sheet |
+This script reads `Messages_TestSet` from the workbook and tests up to 15 non-`New_Order` messages through Gemini. It compares selected extracted fields with the expected values and prints the number of passing cases.
 
-More messages to try:
-- `بدي فستان ستان كلاسيك كحلي مقاس M` ← if not in stock, shows other colors in stock for the same size.
-- `بدي فستان سودا ميديوم` ← asks which dress exactly, and shows options from the catalog.
-- `في عندكم أحمر؟` ← says red is not available and shows the colors in stock.
-- `بتعملوا خصم لو أخذت 3 قطع؟` ← sent to the owner.
-- `قديش التوصيل لعمّان؟` ← answers with the delivery fee from Settings.
-- `شو الطقس اليوم؟` ← politely says it cannot help with that.
+It does **not** run the entire 100-message dataset, and it does not test the full WhatsApp-to-stock workflow.
 
-## Limits
-- The final decision is always human. The agent does not decide discounts, complaints or exchanges.
-- The agent cannot change an order after the draft is sent. Only approve or reject is available.
-- Stock and orders are read and written in the sheet. The catalog (products and colors) is read from the local Excel file when the server starts, so restart the server after changing the catalog.
-- Payment: only the customer's choice (cash or CliQ) is saved. No payment is processed.
+### B. Test the complete order flow
 
-## Status
-**Done:**
-- Understanding Jordanian Arabic messages and extracting the order, with one-by-one questions for missing details.
-- Real stock check from Google Sheets, and alternative colors when a color is out of stock.
-- Orders with several items, and remembering the current order during side questions.
-- Arabic draft and final PDF invoices.
-- Human approval with WhatsApp buttons, duplicate protection, and old buttons disabled after changes.
-- One-time stock removal after approval, with each movement logged.
-- Temporary error handling: the customer is not asked to resend, and the owner is informed of the error.
+```bash
+python test_flow.py
+```
 
-**Not done yet:**
-- Owner editing an order before approval.
-- Payment confirmation or any payment processing.
-- Channels other than WhatsApp (for example Instagram).
-- Catalog changes without restarting the server.
-- The last full `run_tests.py` run was 14 out of 15. A fix was made after that, and the full test has not been run again on the real model yet.
+Important:
 
-## Data
-All data is synthetic and was created by the team: the catalog, the stock, the test messages, and the names, phone numbers and addresses. There is no real personal data. See `DATA_SOURCE.md` for details.
+- WhatsApp is forced into mock mode in this test.
+- Gemini is still real and requires a valid `GEMINI_API_KEY`.
+- Google Sheets is still real and requires `credentials.json`, `GOOGLE_SHEET_ID`, and Editor access.
+- The script creates a pending order and, when approved, deducts one item from the connected inventory sheet.
 
-## Security
-- Keys and tokens are kept only in `.env` and `credentials.json`. Both are excluded from the repository by `.gitignore`.
-- When `WHATSAPP_APP_SECRET` is set, the webhook checks Meta's signature on each request.
-- Only the registered owner's number can approve or reject orders.
+**Run this test only against a separate test copy of the Google Sheet.** Do not run it against the live business inventory.
+
+### C. Test invoice generation separately
+
+```bash
+python invoice.py
+```
+
+This creates sample draft and final PDF files in the `invoices/` directory. Ensure an Arabic-compatible font is available.
+
+---
+
+## 12. Example Demo Conversation
+
+A sample order flow:
+
+**Customer:**
+
+```text
+بدي عباية مطرزة عنابي مقاس M
+```
+
+The agent asks for any missing information, such as the customer's name, city, detailed address, and payment preference.
+
+**Customer:**
+
+```text
+اسمي رنا، من إربد، حي الحصن، الدفع كاش
+```
+
+The agent checks the requested variant in Google Sheets. If it is available, it calculates the total and creates a draft invoice.
+
+**Owner:**
+
+Receives the order summary and draft PDF, then presses **Approve** or **Reject**.
+
+**After approval:**
+
+The agent checks stock again, records the stock deduction and final invoice, and sends the final invoice to the customer.
+
+---
+
+## 13. Current Scope and Limitations
+
+- The owner makes the final decision. Discounts, complaints, and exchanges are escalated to the owner rather than decided by the agent.
+- The owner can approve or reject using the buttons. An owner-edit button or in-chat order-editing workflow is not implemented.
+- Normal text from the owner is not treated as an approval decision.
+- Payment is recorded as a customer preference (cash or CliQ). The system does not process or verify payments.
+- WhatsApp is the implemented customer channel. Instagram integration is not included.
+- Customer conversation state in `agent.py` is held in memory. It is not restored after a server restart.
+- The product catalogue is loaded from the local Excel workbook when `extract.py` is imported. Restart the server after changing the local catalogue.
+- The owner escalation flow sends the owner a notification. A complete owner-to-customer reply workflow for escalated questions is not implemented.
+- The approval record is changed to `approved` before the post-approval stock and invoice handler finishes. If execution fails, the system logs the failure and the same approval button cannot simply be used to retry; manual reconciliation is required.
+- Google Sheets updates are multiple API writes, not one database transaction. The process-local lock does not coordinate multiple server instances. Production deployment needs stronger concurrency control and recovery handling.
+- The webhook signature check is conditional on `WHATSAPP_APP_SECRET` being configured. Do not expose a live endpoint with that value empty.
+- The latest recorded `run_tests.py` result in the project notes was 14/15 before a subsequent fix. A full rerun against the configured live Gemini model is still required.
+
+---
+
+## 14. Security and Privacy
+
+- Keep `.env` and `credentials.json` private and out of version control.
+- Use a dedicated Google service account and grant access only to the required spreadsheet.
+- Set `WHATSAPP_APP_SECRET` so incoming webhook signatures are checked.
+- Restrict approval decisions to the configured owner number.
+- Use synthetic customer data for development and demonstrations.
+- Use a separate test spreadsheet for tests that create orders or deduct stock.
+- Protect the SQLite database because it contains pending order details and customer phone numbers.
+
+---
+
+## 15. Project Data Source
+
+See [`DATA_SOURCE.md`](DATA_SOURCE.md) for the data-source statement and privacy notes.
