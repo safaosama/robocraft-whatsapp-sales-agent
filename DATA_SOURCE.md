@@ -1,17 +1,17 @@
-# بيان مصدر البيانات
+# Data Source Statement
 
-**نوع المصدر:** بيانات مصطنعة ولّدها الفريق (أحد المصادر الثلاثة المعتمدة في دليل المسابقة).
+**Source type:** Synthetic data created by the team (one of the three approved source types in the competition guide).
 
-## البيانات المستخدمة
-- كتالوج: 40 منتجاً مصطنعاً (10 فساتين، 10 عبايات، 10 ترنجات، 10 أطقم)، بأسعار من 6 إلى 35 دينار.
-- مخزون: 360 تركيبة (منتج + لون + مقاس) بكميات مصطنعة.
-- رسائل اختبار: 100 رسالة بلهجة أردنية، كتبها الفريق، مع الناتج المتوقع لكل رسالة.
-- الملف: Database_FINAL.xlsx (Google Sheets).
+## Data Used
+- Catalogue: 40 synthetic products (10 dresses, 10 abayas, 10 trench/robe sets, 10 outfits), priced from 6 to 35 JOD.
+- Stock: 360 combinations (product + color + size) with synthetic quantities.
+- Test messages: 100 messages in Jordanian Arabic, written by the team, each with its expected result.
+- File: Database_FINAL.xlsx (imported into Google Sheets).
 
-## الخصوصية
-- كل الأسماء وأرقام الهواتف والعناوين والرسائل مخترعة.
-- لا توجد بيانات شخصية حقيقية لأي زبونة، ولا سجلات حقيقية.
-- كل ما أُرسل إلى نموذج Gemini أثناء التطوير والاختبار بيانات مصطنعة فقط.
+## Privacy
+- All names, phone numbers, addresses and messages are made up.
+- There is no real personal data about any customer, and no real records.
+- Everything sent to the Gemini model during development and testing was synthetic data only.
 
-## ملاحظة صريحة
-رقم واتساب واحد حقيقي يُستخدم في العرض كرقم "صاحبة المحل"، وهو لعضوة من الفريق وبموافقتها. يُحفظ في ملف .env ولا يُرفع إلى المستودع.
+## Honest Note
+One real WhatsApp number is used in the demo as the "store owner" number. It belongs to a team member, with her consent. It is stored in the `.env` file and is not uploaded to the repository.
