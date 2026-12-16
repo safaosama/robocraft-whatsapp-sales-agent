@@ -8,7 +8,7 @@ A WhatsApp-based sales assistant for a clothing boutique. The agent understands 
 
 ## Demo Video
 
-▶️ **Watch the demo (includes the owner approval step):** https://youtu.be/YOUR_VIDEO_ID
+▶️ **Watch the demo (includes the owner approval step):** https://youtu.be/SlUN0lFSNC4
 ---
 
 ## 1. The Problem
