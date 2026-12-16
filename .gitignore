@@ -1,0 +1,7 @@
+.env
+credentials*.json
+agent.db
+*.db
+invoices/
+venv/
+__pycache__/

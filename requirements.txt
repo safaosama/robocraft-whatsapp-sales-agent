@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+requests
+httpx
+python-dotenv 
+google-genai
+openpyxl
+reportlab
+arabic-reshaper
+python-bidi
